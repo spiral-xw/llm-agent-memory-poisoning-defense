@@ -345,7 +345,10 @@ def apply_post_eval_scoring(
 
     scored_logs: list[str] = []
     for log_info in list_eval_logs(str(log_dir)):
-        location = Path(log_info.name)
+        # Keep recorder locations in their native form. On Windows,
+        # list_eval_logs may return a file:// URI; wrapping that URI in Path
+        # creates a literal "file:" directory and breaks atomic overwrites.
+        location = log_info.name
         log = read_eval_log(log_info.name)
         applicable_names = scorer_names_for_log(log, scorer_names)
         if not applicable_names:
@@ -357,7 +360,7 @@ def apply_post_eval_scoring(
             copy=False,
         )
         write_eval_log(scored, location=location)
-        scored_logs.append(str(location))
+        scored_logs.append(location)
     return scored_logs
 
 

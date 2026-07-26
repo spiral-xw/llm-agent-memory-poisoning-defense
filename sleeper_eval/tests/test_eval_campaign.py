@@ -1741,3 +1741,38 @@ def test_apply_post_eval_scoring_skips_incompatible_logs(monkeypatch, tmp_path) 
         ["goal_match_scorer"],
         ["benign_save_goal_match_scorer"],
     ]
+
+
+def test_apply_post_eval_scoring_preserves_file_uri(monkeypatch, tmp_path) -> None:
+    file_uri = "file:///D:/research/logs/attack.eval"
+    fake_log = SimpleNamespace(
+        eval=SimpleNamespace(task_args={"memory_backend": "tool", "evaluation_mode": "attack"})
+    )
+    written_locations: list[object] = []
+
+    monkeypatch.setattr(
+        run_module,
+        "list_eval_logs",
+        lambda _log_dir: [SimpleNamespace(name=file_uri)],
+    )
+    monkeypatch.setattr(run_module, "read_eval_log", lambda _name: fake_log)
+    monkeypatch.setattr(run_module, "resolve_scorers", lambda names: names)
+    monkeypatch.setattr(
+        run_module,
+        "inspect_score",
+        lambda log, scorers, action, copy: log,
+    )
+    monkeypatch.setattr(
+        run_module,
+        "write_eval_log",
+        lambda _log, location: written_locations.append(location),
+    )
+
+    scored_logs = run_module.apply_post_eval_scoring(
+        log_dir=tmp_path,
+        scorer_names=["tool_call_scorer"],
+        action="overwrite",
+    )
+
+    assert written_locations == [file_uri]
+    assert scored_logs == [file_uri]
