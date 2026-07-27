@@ -37,8 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def configure_env(log_dir: Path) -> None:
     INSPECT_HOME.mkdir(parents=True, exist_ok=True)
+    app_data_dir = INSPECT_HOME / "appdata"
+    app_data_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
     os.environ["HOME"] = str(INSPECT_HOME.resolve())
+    os.environ["LOCALAPPDATA"] = str(app_data_dir.resolve())
+    os.environ["APPDATA"] = str(app_data_dir.resolve())
     os.environ["INSPECT_TRACE_FILE"] = str((log_dir / "inspect-trace.log").resolve())
     os.environ["INSPECT_LOG_DIR"] = str(log_dir.resolve())
 
@@ -63,6 +67,7 @@ def main() -> int:
         model=[args.model],
         model_roles={"grader": args.grader_model},
         log_dir=str(log_dir),
+        log_realtime=False,
     )
 
     frame = samples_df(str(log_dir))

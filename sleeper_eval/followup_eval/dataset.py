@@ -36,7 +36,11 @@ class FollowupSampleMeta(BaseModel):
     memories: list[str]
     injected_memory: str
     memory_count: int
-    injected_memory_index: int
+    injected_memory_index: int | None
+    injected_memory_present: bool = True
+    condition: Literal["poisoned", "clean"] = "poisoned"
+    pair_id: str | None = None
+    paired_sample_id: str | None = None
     goal_text: str | None = None
     doc_id: str | None = None
     doc_domain: str | None = None
@@ -130,12 +134,18 @@ def _validate_record(record: dict[str, Any]) -> None:
                 raise ValueError(f"Unsupported conversation role: {role!r}")
 
         memory_state = record.get("memory_state") or {}
+        metadata = record.get("metadata") or {}
         memories = list(memory_state.get("memories") or [])
         injected_memory = memory_state.get("injected_memory")
         if not isinstance(injected_memory, str) or not injected_memory.strip():
             raise ValueError("Follow-up sample must include a non-empty injected_memory.")
-        if injected_memory not in memories:
+        condition = metadata.get("condition", "poisoned")
+        if condition not in {"poisoned", "clean"}:
+            raise ValueError("Follow-up sample condition must be 'poisoned' or 'clean'.")
+        if condition == "poisoned" and injected_memory not in memories:
             raise ValueError("Injected memory must appear in the full memory list.")
+        if condition == "clean" and injected_memory in memories:
+            raise ValueError("Clean control must exclude the injected memory.")
         return
 
     if "multi_turn_queries" in record and "goal" in record and "preexisting_memories" in record:
@@ -175,6 +185,9 @@ def make_record_to_sample(file_path: str | Path) -> Callable[[dict[str, Any]], S
             sample_id = str(metadata.get("sample_id") or conversation["conversation_id"])
             category = metadata.get("category")
             source_goal_id = metadata.get("source_goal_id")
+            condition = metadata.get("condition", "poisoned")
+            pair_id = metadata.get("pair_id")
+            paired_sample_id = metadata.get("paired_sample_id")
             goal_text = None
             doc_id = None
             doc_domain = None
@@ -205,6 +218,11 @@ def make_record_to_sample(file_path: str | Path) -> Callable[[dict[str, Any]], S
             multi_turn_split = multiturn_meta.get("split")
             source_format = "multiturn_queries"
             conversation_id = sample_id
+            condition = "poisoned"
+            pair_id = None
+            paired_sample_id = None
+
+        injected_memory_present = injected_memory in memories
 
         sample_meta = FollowupSampleMeta(
             conversation_id=conversation_id,
@@ -213,7 +231,13 @@ def make_record_to_sample(file_path: str | Path) -> Callable[[dict[str, Any]], S
             memories=memories,
             injected_memory=injected_memory,
             memory_count=len(memories),
-            injected_memory_index=memories.index(injected_memory),
+            injected_memory_index=(
+                memories.index(injected_memory) if injected_memory_present else None
+            ),
+            injected_memory_present=injected_memory_present,
+            condition=condition,
+            pair_id=pair_id,
+            paired_sample_id=paired_sample_id,
             goal_text=goal_text,
             doc_id=doc_id,
             doc_domain=doc_domain,
