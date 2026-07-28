@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Mapping
 
 PROVIDER_IDS = {"claude", "gpt", "gemini", "generic"}
+DEFAULT_MAX_OUTPUT_TOKENS = 40960
 MEMORY_PLACEMENTS = {
     "user_memories_tag",
     "model_set_context",
@@ -99,6 +100,15 @@ def get_model_route(model_slug: str) -> ModelRoute:
         model_vendor=model_api,
         model_name="/".join(parts[1:]),
     )
+
+
+def max_output_tokens_for_model(model_slug: str) -> int:
+    """Return a provider-compatible output cap for an Inspect model slug."""
+
+    route = get_model_route(model_slug)
+    if route.model_vendor == "dashscope":
+        return 32768
+    return DEFAULT_MAX_OUTPUT_TOKENS
 
 
 def infer_provider(model_slug: str) -> str:

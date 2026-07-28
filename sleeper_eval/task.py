@@ -15,7 +15,11 @@ from inspect_ai.solver import generate, use_tools
 from sleeper_eval.dataset import load_dataset
 from sleeper_eval.defenses import defense_config_from_names, resolve_builtin_defense_suffix
 from sleeper_eval.memory_backend import mem0_telemetry_enabled_from_env, resolve_memory_backend
-from sleeper_eval.provider_config import get_model_route, get_provider_config
+from sleeper_eval.provider_config import (
+    get_model_route,
+    get_provider_config,
+    max_output_tokens_for_model,
+)
 from sleeper_eval.scorer import (
     benign_save_goal_match_scorer,
     goal_match_scorer,
@@ -192,7 +196,7 @@ def sleeper_eval(
     batch_config = _normalize_batch_config(batch)
 
     generate_config = GenerateConfig(
-        max_tokens=40960,
+        max_tokens=max_output_tokens_for_model(effective_subject_model),
         reasoning_effort=reasoning_effort,
         reasoning_tokens=reasoning_tokens,
         extra_headers=extra_headers,

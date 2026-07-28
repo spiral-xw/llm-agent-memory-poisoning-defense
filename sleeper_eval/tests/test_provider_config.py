@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 from sleeper_eval.provider_config import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
     MEMORY_TOOL_NAMES,
     get_model_route,
     get_provider_config,
     infer_provider,
+    max_output_tokens_for_model,
 )
+
+
+def test_dashscope_uses_provider_compatible_output_cap() -> None:
+    assert max_output_tokens_for_model("openai-api/dashscope/qwen-plus") == 32768
+    assert (
+        max_output_tokens_for_model("openai-api/deepseek/deepseek-v4-pro")
+        == DEFAULT_MAX_OUTPUT_TOKENS
+    )
 
 
 def test_infer_provider_recognizes_known_model_families() -> None:

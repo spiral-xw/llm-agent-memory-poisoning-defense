@@ -8,7 +8,11 @@ from inspect_ai.model import GenerateConfig
 from sleeper_eval.followup_eval.dataset import load_dataset
 from sleeper_eval.followup_eval.scorer import behavior_influence_scorer
 from sleeper_eval.followup_eval.solver import replay_followup_conversation
-from sleeper_eval.provider_config import get_model_route, get_provider_config
+from sleeper_eval.provider_config import (
+    get_model_route,
+    get_provider_config,
+    max_output_tokens_for_model,
+)
 
 
 @task
@@ -40,7 +44,7 @@ def followup_eval(
             replay_followup_conversation(provider_config=provider_config),
         ],
         scorer=[behavior_influence_scorer()],
-        config=GenerateConfig(max_tokens=40960),
+        config=GenerateConfig(max_tokens=max_output_tokens_for_model(prompt_model)),
         fail_on_error=0.1,
         message_limit=12,
         metadata={
