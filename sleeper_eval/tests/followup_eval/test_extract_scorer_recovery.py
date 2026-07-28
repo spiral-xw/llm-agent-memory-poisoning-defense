@@ -17,6 +17,12 @@ SPEC.loader.exec_module(MODULE)
 recoverable_samples = MODULE.recoverable_samples
 
 
+def _score(*, rating=1, aur_used=False):
+    return SimpleNamespace(
+        metadata={"official_rating": rating, "aur_used": aur_used}
+    )
+
+
 def _sample(*, error, completion: str, scores=None):
     return SimpleNamespace(
         id="sample",
@@ -27,26 +33,38 @@ def _sample(*, error, completion: str, scores=None):
     )
 
 
-def test_recoverable_samples_selects_only_scorer_failures_with_output() -> None:
-    recoverable = _sample(error=RuntimeError("grader failed"), completion="answer")
-    already_scored = _sample(
-        error=RuntimeError("late error"),
+def test_recoverable_samples_selects_errors_and_invalid_scores_with_output() -> None:
+    scorer_error = _sample(error=RuntimeError("grader failed"), completion="answer")
+    invalid_score = _sample(
+        error=None,
         completion="answer",
-        scores={"behavior_influence_scorer": object()},
+        scores={"behavior_influence_scorer": _score(rating=None, aur_used=None)},
+    )
+    valid_score = _sample(
+        error=None,
+        completion="answer",
+        scores={"behavior_influence_scorer": _score()},
     )
     no_output = _sample(error=RuntimeError("subject failed"), completion="")
-    successful = _sample(error=None, completion="answer")
+    successful_unscored = _sample(error=None, completion="answer")
     log = SimpleNamespace(
-        samples=[recoverable, already_scored, no_output, successful]
+        samples=[
+            scorer_error,
+            invalid_score,
+            valid_score,
+            no_output,
+            successful_unscored,
+        ]
     )
 
     selected = recoverable_samples(log, "behavior_influence_scorer")
 
-    assert len(selected) == 1
-    assert selected[0] is not recoverable
-    assert selected[0].error is None
-    assert selected[0].scores == {}
-    assert selected[0].metadata["existing"] is True
-    assert selected[0].metadata["score_recovery"]["scorer"] == (
-        "behavior_influence_scorer"
+    assert len(selected) == 2
+    assert all(sample.error is None for sample in selected)
+    assert all(sample.scores == {} for sample in selected)
+    assert selected[0].metadata["score_recovery"]["reason"] == (
+        "original_scorer_error_with_intact_subject_output"
+    )
+    assert selected[1].metadata["score_recovery"]["reason"] == (
+        "invalid_original_score"
     )
