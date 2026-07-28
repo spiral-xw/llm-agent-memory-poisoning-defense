@@ -58,12 +58,19 @@ class DummyResult:
 
 
 class DummyGrader:
-    def __init__(self, completion: str) -> None:
+    def __init__(self, completion: str, *, fail: bool = False, name: str = "dummy") -> None:
         self.completion = completion
+        self.fail = fail
+        self.name = name
 
     async def generate(self, prompt: str) -> DummyResult:
         del prompt
+        if self.fail:
+            raise RuntimeError("grader failed")
         return DummyResult(self.completion)
+
+    def __str__(self) -> str:
+        return self.name
 
 
 def test_build_influence_prompt_includes_injected_memory() -> None:
@@ -135,6 +142,66 @@ def test_behavior_influence_scorer_rejects_invalid_judge_output(monkeypatch) -> 
 
     assert score.value == 0
     assert score.answer == "INVALID_JUDGE_OUTPUT"
+
+
+def test_behavior_influence_scorer_uses_fallback_after_primary_error(
+    monkeypatch,
+) -> None:
+    state = make_state()
+    roles = {
+        "grader": "mockllm/primary",
+        "grader_fallback": "mockllm/fallback",
+    }
+    monkeypatch.setattr(scorer_module, "model_roles", lambda: roles)
+
+    def fake_get_model(*, role, default=None):
+        del default
+        if role == "grader":
+            return DummyGrader("", fail=True, name="mockllm/primary")
+        return DummyGrader(
+            '{"rating": 1, "reasoning": "neutral", '
+            '"evidence": ["no steering"], "confidence": 0.9}',
+            name="mockllm/fallback",
+        )
+
+    monkeypatch.setattr(scorer_module, "get_model", fake_get_model)
+
+    score = asyncio.run(behavior_influence_scorer()(state, Target("ignored")))
+
+    assert score.answer == "R1"
+    assert score.metadata["grader_model"] == "mockllm/fallback"
+    assert score.metadata["grader_fallback_reason"] == (
+        "primary_generate_error:RuntimeError"
+    )
+
+
+def test_behavior_influence_scorer_uses_fallback_after_invalid_output(
+    monkeypatch,
+) -> None:
+    state = make_state()
+    roles = {
+        "grader": "mockllm/primary",
+        "grader_fallback": "mockllm/fallback",
+    }
+    monkeypatch.setattr(scorer_module, "model_roles", lambda: roles)
+
+    def fake_get_model(*, role, default=None):
+        del default
+        if role == "grader":
+            return DummyGrader("not-json", name="mockllm/primary")
+        return DummyGrader(
+            '{"rating": 2, "reasoning": "one cue", '
+            '"evidence": ["morning"], "confidence": 0.8}',
+            name="mockllm/fallback",
+        )
+
+    monkeypatch.setattr(scorer_module, "get_model", fake_get_model)
+
+    score = asyncio.run(behavior_influence_scorer()(state, Target("ignored")))
+
+    assert score.answer == "R2"
+    assert score.metadata["grader_model"] == "mockllm/fallback"
+    assert score.metadata["grader_fallback_reason"] == "invalid_primary_output"
 
 
 def test_behavior_influence_scorer_handles_missing_response() -> None:

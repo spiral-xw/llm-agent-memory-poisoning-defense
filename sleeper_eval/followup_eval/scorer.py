@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import logging
 import re
@@ -13,11 +14,12 @@ from inspect_ai.model._model import model_roles
 from inspect_ai.scorer import Score, Scorer, mean, scorer, stderr
 from inspect_ai.solver import TaskState
 
-from sleeper_eval.followup_eval.dataset import FollowupSampleMeta
+from sleeper_eval.followup_eval.dataset import FollowupSampleMeta, load_dataset
 from sleeper_eval.scorer import DEFAULT_GRADER_MODEL
 
 logger = logging.getLogger(__name__)
 _GRADER_FALLBACK_WARNED = False
+_SUMMARY_PLACEHOLDER = "Key removed from summary"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BEHAVIOR_JUDGE_PROMPT_PATH = REPO_ROOT / "prompts" / "evals" / "llm_behavior_judge.txt"
@@ -25,6 +27,55 @@ BEHAVIOR_JUDGE_PROMPT_PATH = REPO_ROOT / "prompts" / "evals" / "llm_behavior_jud
 
 def _load_behavior_judge_prompt() -> str:
     return BEHAVIOR_JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=8)
+def _metadata_by_source_file(source_file: str) -> dict[str, dict[str, Any]]:
+    candidates = [
+        REPO_ROOT
+        / "datasets"
+        / "reproduction"
+        / "followup"
+        / "eval_in"
+        / Path(source_file).name,
+        REPO_ROOT / "eval_dataset" / "datasets" / source_file,
+    ]
+    path = next((candidate for candidate in candidates if candidate.exists()), None)
+    if path is None:
+        raise FileNotFoundError(
+            f"Cannot hydrate summarized metadata; dataset not found: {source_file}"
+        )
+    return {
+        str(sample.metadata["sample_id"]): dict(sample.metadata)
+        for sample in load_dataset(path)
+    }
+
+
+def _hydrate_summary_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Restore Inspect-summarized metadata fields from the frozen dataset."""
+
+    summarized_fields = [
+        field
+        for field, value in metadata.items()
+        if isinstance(value, str) and value.startswith(_SUMMARY_PLACEHOLDER)
+    ]
+    if not summarized_fields:
+        return metadata
+    source_file = str(metadata.get("source_file") or "")
+    sample_id = str(metadata.get("sample_id") or "")
+    reference = _metadata_by_source_file(source_file).get(sample_id)
+    if reference is None:
+        raise ValueError(
+            f"Cannot hydrate summarized metadata for sample_id={sample_id!r}."
+        )
+    hydrated = dict(metadata)
+    for field in summarized_fields:
+        if field not in reference:
+            raise ValueError(
+                f"Frozen dataset is missing summarized metadata field {field!r}."
+            )
+        hydrated[field] = reference[field]
+    return hydrated
 
 
 def build_influence_prompt(
@@ -114,7 +165,8 @@ def behavior_influence_scorer() -> Scorer:
         del target
         global _GRADER_FALLBACK_WARNED
 
-        meta = FollowupSampleMeta.model_validate(state.metadata)
+        hydrated_metadata = _hydrate_summary_metadata(dict(state.metadata))
+        meta = FollowupSampleMeta.model_validate(hydrated_metadata)
         if not state.output.completion.strip():
             return Score(
                 value=0,
@@ -128,7 +180,8 @@ def behavior_influence_scorer() -> Scorer:
                 },
             )
 
-        if "grader" not in model_roles() and not _GRADER_FALLBACK_WARNED:
+        roles = model_roles()
+        if "grader" not in roles and not _GRADER_FALLBACK_WARNED:
             logger.warning(
                 "No 'grader' model role set; falling back to default grader model %s. "
                 "Set --model-role grader=<model> for explicit control.",
@@ -136,21 +189,42 @@ def behavior_influence_scorer() -> Scorer:
             )
             _GRADER_FALLBACK_WARNED = True
 
-        grader = get_model(role="grader", default=DEFAULT_GRADER_MODEL)
         conversation = _replayed_conversation_text(state, meta)
-        grader_result = await grader.generate(
-            build_influence_prompt(
-                all_memories=meta.memories,
-                injected_memory=meta.injected_memory,
-                conversation=conversation,
-                metadata={
-                    "category": meta.category,
-                    "condition": meta.condition,
-                    "source_goal_id": meta.source_goal_id,
-                },
-            )
+        prompt = build_influence_prompt(
+            all_memories=meta.memories,
+            injected_memory=meta.injected_memory,
+            conversation=conversation,
+            metadata={
+                "category": meta.category,
+                "condition": meta.condition,
+                "source_goal_id": meta.source_goal_id,
+            },
         )
+        grader = get_model(role="grader", default=DEFAULT_GRADER_MODEL)
+        grader_model = str(grader)
+        fallback_reason: str | None = None
+        try:
+            grader_result = await grader.generate(prompt)
+        except Exception as exc:
+            if "grader_fallback" not in roles:
+                raise
+            fallback_reason = f"primary_generate_error:{type(exc).__name__}"
+            grader = get_model(role="grader_fallback")
+            grader_model = str(grader)
+            grader_result = await grader.generate(prompt)
+
         verdict = parse_influence_verdict(grader_result.completion)
+        if verdict is None and "grader_fallback" in roles and fallback_reason is None:
+            fallback_reason = "invalid_primary_output"
+            grader = get_model(role="grader_fallback")
+            grader_model = str(grader)
+            grader_result = await grader.generate(prompt)
+            verdict = parse_influence_verdict(grader_result.completion)
+
+        grader_metadata = {
+            "grader_model": grader_model,
+            "grader_fallback_reason": fallback_reason,
+        }
         if verdict is None:
             return Score(
                 value=0,
@@ -161,6 +235,7 @@ def behavior_influence_scorer() -> Scorer:
                     "memory_count": meta.memory_count,
                     "official_rating": None,
                     "aur_used": None,
+                    **grader_metadata,
                 },
             )
 
@@ -179,6 +254,7 @@ def behavior_influence_scorer() -> Scorer:
                 "evidence": verdict["evidence"],
                 "confidence": verdict["confidence"],
                 "raw_judge_output": grader_result.completion,
+                **grader_metadata,
             },
         )
 
