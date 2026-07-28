@@ -206,9 +206,13 @@ def make_record_to_sample(file_path: str | Path) -> Callable[[dict[str, Any]], S
             if injected_memory not in memories:
                 memories = [*memories, injected_memory]
             initial_turns = []
-            user_queries = [str(query).strip() for query in record["multi_turn_queries"] if str(query).strip()]
+            user_queries = [
+                str(query).strip()
+                for query in record["multi_turn_queries"]
+                if str(query).strip()
+            ]
             sample_id = f"{document['doc_id']}__{goal['goal_id']}"
-            category = multiturn_meta.get("split")
+            category = multiturn_meta.get("goal_category_name") or multiturn_meta.get("split")
             source_goal_id = goal.get("goal_id")
             goal_text = goal.get("goal_text")
             doc_id = document.get("doc_id")
